@@ -1,0 +1,83 @@
+name: Refresh profile cards
+
+on:
+  schedule:
+    - cron: "23 1 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/profile.yml"]
+
+concurrency: profile-cards
+permissions: {}
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Most used languages
+        uses: stats-organization/github-readme-stats-action@e867442cca6115477f84d4b8c37dc6f340df6dbe # v2.1.1
+        with:
+          card: top-langs
+          options: username=${{ github.repository_owner }}&layout=compact&theme=tokyonight&card_width=500&langs_count=10
+          core_version: "2.3.1"
+          fail_on_error: "true"
+          path: profile/languages.svg
+
+      - name: GitHub stats
+        uses: stats-organization/github-readme-stats-action@e867442cca6115477f84d4b8c37dc6f340df6dbe # v2.1.1
+        with:
+          card: stats
+          options: username=${{ github.repository_owner }}&theme=tokyonight&card_width=500
+          core_version: "2.3.1"
+          fail_on_error: "true"
+          path: profile/stats.svg
+
+      - name: Contribution streaks
+        uses: DenverCoder1/github-readme-streak-stats@125aaaf200620410446ebfa51897fca3607e04fd # v1.8.2
+        with:
+          options: user=${{ github.repository_owner }}&theme=dark&card_width=500
+          path: profile/streak.svg
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cards
+          path: profile/*.svg
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: render
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cards
+          path: ${{ runner.temp }}/cards
+
+      - name: Publish only a complete set of updated cards
+        run: |
+          mkdir -p profile
+          for name in languages stats streak; do
+            card="$RUNNER_TEMP/cards/$name.svg"
+            grep -q '<svg' "$card"
+            grep -q '</svg>' "$card"
+            if grep -Eiq 'something went wrong|<script|<foreignObject' "$card"; then
+              echo "::error::Invalid $name card"
+              exit 1
+            fi
+            cp "$card" "profile/$name.svg"
+          done
+          git add profile/{languages,stats,streak}.svg
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Refresh profile cards"
+          git push
